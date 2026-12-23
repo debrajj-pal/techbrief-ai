@@ -1,342 +1,642 @@
-import time
+import csv
+import io
+import uuid
+from datetime import datetime
 import streamlit as st
 from agent import answer_followup_question, run_research_agent
 
 st.set_page_config(
-    page_title="TechBrief AI | Research Agent",
+    page_title="TechBrief AI | Mission Control",
     page_icon="⚡",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
-# ---------------- CUSTOM CSS ANIMATIONS & EFFECTS ----------------
+# ---------------- CHRONICLE-STYLE DARK SLATE CSS ----------------
 st.markdown(
     """
     <style>
-    @keyframes fadeSlideUp {
-        from {
-            opacity: 0;
-            transform: translateY(14px);
-        }
-        to {
-            opacity: 1;
-            transform: translateY(0);
-        }
+    .stApp {
+        background: radial-gradient(circle at top left, #171f33 0%, #0d1321 55%, #0a0f1c 100%);
+        color: #e2e8f0;
+    }
+    header[data-testid="stHeader"] {
+        background: transparent;
+    }
+    .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 2.5rem;
+        max-width: 1320px;
     }
 
-    @keyframes gradientFlow {
-        0% { background-position: 0% 50%; }
-        50% { background-position: 100% 50%; }
-        100% { background-position: 0% 50%; }
+    /* Header Bar */
+    .brand-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 0.4rem;
     }
-
-    .hero-title {
-        font-size: 2.6rem;
+    .brand-icon {
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #6366f1, #818cf8);
+        display: flex;
+        align-items: center;
+        justify-content: center;
         font-weight: 800;
-        background: linear-gradient(90deg, #60a5fa, #a78bfa, #34d399, #60a5fa);
-        background-size: 300% 300%;
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-        animation: gradientFlow 6s ease infinite;
-        margin-bottom: 0.2rem;
+        color: #ffffff;
+        font-size: 1.1rem;
+        box-shadow: 0 0 18px rgba(99, 102, 241, 0.45);
+    }
+    .brand-title {
+        font-size: 1.35rem;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        color: #f8fafc;
+        line-height: 1.1;
+    }
+    .brand-sub {
+        font-size: 0.78rem;
+        color: #94a3b8;
+        margin-top: 2px;
     }
 
-    .hero-subtitle {
-        font-size: 1.02rem;
-        opacity: 0.85;
-        margin-bottom: 1.2rem;
-        animation: fadeSlideUp 0.6s ease-out;
-    }
-
-    div[data-testid="stMetric"] {
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid rgba(148, 163, 184, 0.2);
+    /* Cards */
+    .mc-card {
+        background: rgba(20, 27, 45, 0.85);
+        border: 1px solid rgba(148, 163, 184, 0.14);
         border-radius: 14px;
-        padding: 14px 18px;
-        transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
-        animation: fadeSlideUp 0.5s ease-out;
+        padding: 18px 20px;
+        margin-bottom: 16px;
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+    }
+    .mc-card-title {
+        font-size: 0.96rem;
+        font-weight: 700;
+        color: #f1f5f9;
+        margin-bottom: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .count-pill {
+        background: rgba(99, 102, 241, 0.22);
+        color: #a5b4fc;
+        border: 1px solid rgba(99, 102, 241, 0.4);
+        font-size: 0.75rem;
+        font-weight: 700;
+        padding: 2px 10px;
+        border-radius: 999px;
     }
 
-    div[data-testid="stMetricValue"] {
-        font-size: 1.55rem !important;
+    /* Mini Stat Boxes */
+    .stat-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin-top: 12px;
     }
-
-    div[data-testid="stMetric"]:hover {
-        transform: translateY(-4px);
-        border-color: rgba(96, 165, 250, 0.65);
-        box-shadow: 0 8px 24px rgba(59, 130, 246, 0.18);
-    }
-
-    div.stButton > button {
+    .stat-box {
+        background: rgba(15, 23, 42, 0.75);
+        border: 1px solid rgba(148, 163, 184, 0.12);
         border-radius: 10px;
-        transition: transform 0.18s ease, box-shadow 0.18s ease;
+        padding: 10px 12px;
+    }
+    .stat-val {
+        font-size: 1.25rem;
+        font-weight: 700;
+        color: #60a5fa;
+        line-height: 1.1;
+    }
+    .stat-val.amber { color: #fbbf24; }
+    .stat-lbl {
+        font-size: 0.7rem;
+        color: #94a3b8;
+        margin-top: 3px;
     }
 
-    div.stButton > button:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 6px 16px rgba(96, 165, 250, 0.22);
+    /* Mission ID */
+    .mission-id {
+        font-family: monospace;
+        font-size: 0.72rem;
+        color: #64748b;
+        margin-top: 10px;
     }
 
-    div[data-testid="stVerticalBlockBorderWrapper"] {
-        border-radius: 14px !important;
-        animation: fadeSlideUp 0.6s ease-out;
-        transition: border-color 0.25s ease;
+    /* Live Activity Feed */
+    .activity-item {
+        border-left: 2px solid #334155;
+        padding-left: 12px;
+        margin-bottom: 12px;
+    }
+    .activity-item.latest {
+        border-left-color: #6366f1;
+    }
+    .activity-msg {
+        font-size: 0.82rem;
+        color: #cbd5e1;
+        line-height: 1.3;
+    }
+    .activity-time {
+        font-size: 0.68rem;
+        color: #64748b;
+        font-family: monospace;
+        margin-top: 2px;
+    }
+    .live-dot {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #22c55e;
+        box-shadow: 0 0 8px #22c55e;
+        margin-left: 6px;
     }
 
-    div[data-testid="stVerticalBlockBorderWrapper"]:hover {
-        border-color: rgba(167, 139, 250, 0.6) !important;
+    /* Research Findings Table */
+    .findings-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.84rem;
+    }
+    .findings-table th {
+        text-align: left;
+        color: #94a3b8;
+        font-weight: 600;
+        font-size: 0.75rem;
+        padding: 10px 8px;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .findings-table td {
+        padding: 12px 8px;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+        vertical-align: middle;
+        color: #cbd5e1;
+    }
+    .findings-table tr:hover td {
+        background: rgba(99, 102, 241, 0.06);
+    }
+    .f-name {
+        font-weight: 700;
+        color: #f1f5f9;
+        white-space: nowrap;
+    }
+    .q-wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 105px;
+    }
+    .q-track {
+        flex: 1;
+        height: 6px;
+        background: rgba(148, 163, 184, 0.18);
+        border-radius: 999px;
+        overflow: hidden;
+    }
+    .q-fill {
+        height: 100%;
+        background: linear-gradient(90deg, #10b981, #34d399);
+        border-radius: 999px;
+    }
+    .q-fill.partial {
+        background: linear-gradient(90deg, #f59e0b, #fbbf24);
+    }
+    .badge-verified {
+        background: rgba(16, 185, 129, 0.14);
+        color: #34d399;
+        border: 1px solid rgba(16, 185, 129, 0.35);
+        font-size: 0.7rem;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 999px;
+        white-space: nowrap;
+    }
+    .badge-partial {
+        background: rgba(245, 158, 11, 0.14);
+        color: #fbbf24;
+        border: 1px solid rgba(245, 158, 11, 0.35);
+        font-size: 0.7rem;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 999px;
+        white-space: nowrap;
+    }
+
+    /* Buttons */
+    div.stButton > button[kind="primary"] {
+        background: linear-gradient(90deg, #6366f1, #4f46e5) !important;
+        border: none !important;
+        color: white !important;
+        border-radius: 10px !important;
+        font-weight: 600 !important;
+    }
+    div.stButton > button[kind="secondary"] {
+        background: rgba(15, 23, 42, 0.75) !important;
+        border: 1px solid rgba(148, 163, 184, 0.18) !important;
+        color: #cbd5e1 !important;
+        border-radius: 9px !important;
+        text-align: left !important;
+        font-size: 0.8rem !important;
+    }
+    div.stButton > button[kind="secondary"]:hover {
+        border-color: #6366f1 !important;
+        color: #ffffff !important;
+    }
+    div.stDownloadButton > button {
+        background: rgba(30, 41, 59, 0.85) !important;
+        border: 1px solid rgba(148, 163, 184, 0.2) !important;
+        color: #e2e8f0 !important;
+        border-radius: 9px !important;
+        font-size: 0.82rem !important;
+    }
+    div.stDownloadButton > button:hover {
+        border-color: #6366f1 !important;
+        color: #ffffff !important;
     }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-# Initialize session state
-if "history" not in st.session_state:
-    st.session_state.history = []
+# ---------------- SESSION STATE ----------------
+if "mission_id" not in st.session_state:
+    st.session_state.mission_id = f"tb_{uuid.uuid4().hex[:8]}"
 if "active_brief" not in st.session_state:
     st.session_state.active_brief = None
 if "active_mode" not in st.session_state:
     st.session_state.active_mode = "Quick Snapshot (Executive)"
-if "topic_input" not in st.session_state:
-    st.session_state.topic_input = ""
-if "animate_summary" not in st.session_state:
-    st.session_state.animate_summary = False
+if "phase" not in st.session_state:
+    st.session_state.phase = "Ready"
+if "phase_msg" not in st.session_state:
+    st.session_state.phase_msg = "Enter a topic to launch a live research mission."
+if "progress" not in st.session_state:
+    st.session_state.progress = 0
+if "activity_log" not in st.session_state:
+    st.session_state.activity_log = [
+        {"time": datetime.now().strftime("%H:%M:%S"), "msg": "Connected to mission stream"}
+    ]
 if "qa_history" not in st.session_state:
-    st.session_state.qa_history = {}  # topic_lower -> list of {"q": str, "a": str}
+    st.session_state.qa_history = {}
+if "mission_history" not in st.session_state:
+    st.session_state.mission_history = []
 
 
 def brief_to_markdown(brief) -> str:
-    """Convert a ResearchBrief object into a clean downloadable Markdown report."""
-    highlights = "\n".join([f"- {h}" for h in brief.key_highlights])
-    risks = "\n".join([f"- {r}" for r in brief.opportunities_or_risks])
-    sources = "\n".join([f"- {s}" for s in brief.sources]) if brief.sources else "- None"
+    findings_md = "\n".join(
+        [f"- **{f.name}** ({f.quality_score}% · {f.status}): {f.description}" for f in brief.findings]
+    )
+    sources_md = "\n".join([f"- {s}" for s in brief.sources]) if brief.sources else "- None"
     return (
         f"# {brief.topic}\n\n"
-        f"**Overall Sentiment:** {brief.overall_sentiment}\n\n"
+        f"**Sentiment:** {brief.overall_sentiment}\n\n"
         f"## Executive Summary\n{brief.executive_summary}\n\n"
-        f"## Key Highlights\n{highlights}\n\n"
-        f"## Opportunities & Risks\n{risks}\n\n"
-        f"## Sources\n{sources}\n"
+        f"## Structured Findings\n{findings_md}\n\n"
+        f"## Sources\n{sources_md}\n"
     )
 
 
-def stream_text(text: str):
-    """Generator for smooth typewriter effect on Executive Summary."""
-    for word in text.split(" "):
-        yield word + " "
-        time.sleep(0.025)
+def brief_to_csv(brief) -> str:
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["#", "Name", "Description", "Quality", "Status"])
+    for idx, f in enumerate(brief.findings, start=1):
+        writer.writerow([idx, f.name, f.description, f"{f.quality_score}%", f.status])
+    return output.getvalue()
 
 
-# ---------------- SIDEBAR ----------------
-with st.sidebar:
-    st.markdown("## ⚡ TechBrief AI")
-    st.caption("Autonomous Live Web Research Agent")
-    st.divider()
-
-    st.markdown("### 🎯 Research Mode")
-    selected_mode = st.radio(
-        "Choose brief depth & perspective:",
-        options=[
-            "Quick Snapshot (Executive)",
-            "Deep Technical Dive",
-            "Investor / Business Angle",
-        ],
-        index=0,
-        label_visibility="collapsed",
+def add_log(msg: str):
+    st.session_state.activity_log.insert(
+        0, {"time": datetime.now().strftime("%H:%M:%S"), "msg": msg}
     )
-    st.divider()
+    st.session_state.activity_log = st.session_state.activity_log[:8]
 
-    st.markdown("### ⚙️ Engine Specs")
+
+# ---------------- TOP HEADER BAR ----------------
+h_left, h_right = st.columns([5, 1])
+with h_left:
     st.markdown(
         """
-        - **Model:** `qwen/qwen3.8-27b` (Groq)
-        - **Search:** `ddgs` (Multi-backend fallback)
-        - **Schema:** Pydantic `BaseModel`
-        - **Temp:** `0.0` (Deterministic)
-        """
+        <div class="brand-row">
+            <div class="brand-icon">✓</div>
+            <div>
+                <div class="brand-title">TECHBRIEF AI</div>
+                <div class="brand-sub">Autonomous Live Research Agent</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
-    st.divider()
+with h_right:
+    if st.button("New Mission", type="primary", use_container_width=True):
+        st.session_state.mission_id = f"tb_{uuid.uuid4().hex[:8]}"
+        st.session_state.active_brief = None
+        st.session_state.phase = "Ready"
+        st.session_state.phase_msg = "Awaiting new research topic."
+        st.session_state.progress = 0
+        st.session_state.activity_log = [
+            {"time": datetime.now().strftime("%H:%M:%S"), "msg": f"Mission {st.session_state.mission_id} created"}
+        ]
+        st.rerun()
 
-    st.markdown("### 🕒 Recent Briefs")
-    if not st.session_state.history:
-        st.caption("No research run yet in this session.")
+# ---------------- MISSION LAUNCH BAR ----------------
+with st.container():
+    c_topic, c_mode, c_go = st.columns([3.4, 1.8, 1])
+    with c_topic:
+        topic_input = st.text_input(
+            "Topic",
+            placeholder="Launch research mission (e.g., OpenAI vs Groq inference speed)...",
+            label_visibility="collapsed",
+        )
+    with c_mode:
+        selected_mode = st.selectbox(
+            "Mode",
+            [
+                "Quick Snapshot (Executive)",
+                "Deep Technical Dive",
+                "Investor / Business Angle",
+            ],
+            label_visibility="collapsed",
+        )
+    with c_go:
+        launch_btn = st.button("Run Mission", type="primary", use_container_width=True)
+
+# ---------------- 2-COLUMN COMMAND CENTER ----------------
+col_left, col_right = st.columns([1.15, 2.35], gap="medium")
+
+progress_placeholder = col_left.empty()
+activity_placeholder = col_left.empty()
+history_container = col_left.container()
+
+
+def render_left_panel(brief_obj=None):
+    total_findings = len(brief_obj.findings) if brief_obj else 0
+    avg_q = (
+        round(sum(f.quality_score for f in brief_obj.findings) / total_findings, 1)
+        if total_findings > 0
+        else 0.0
+    )
+    pct = st.session_state.progress
+
+    with progress_placeholder.container():
+        st.markdown(
+            f"""
+            <div class="mc-card">
+                <div class="mc-card-title">📊 Mission Progress</div>
+                <div style="font-weight:700; color:#60a5fa; font-size:0.95rem;">{st.session_state.phase}</div>
+                <div style="font-size:0.78rem; color:#94a3b8; margin: 2px 0 12px 0;">{st.session_state.phase_msg}</div>
+                <div style="display:flex; justify-content:space-between; font-size:0.74rem; color:#94a3b8; margin-bottom:5px;">
+                    <span>Findings</span><span>{total_findings} verified</span>
+                </div>
+                <div class="q-track" style="height:7px;">
+                    <div class="q-fill" style="width:{pct}%; background: linear-gradient(90deg, #6366f1, #38bdf8);"></div>
+                </div>
+                <div class="stat-grid">
+                    <div class="stat-box">
+                        <div class="stat-val">{avg_q:.1f}%</div>
+                        <div class="stat-lbl">Avg Quality</div>
+                    </div>
+                    <div class="stat-box">
+                        <div class="stat-val amber">{len(brief_obj.sources) if brief_obj else 0}</div>
+                        <div class="stat-lbl">Sources</div>
+                    </div>
+                </div>
+                <div class="mission-id">Mission ID: {st.session_state.mission_id}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    logs_html = ""
+    for i, item in enumerate(st.session_state.activity_log):
+        cls = "activity-item latest" if i == 0 else "activity-item"
+        logs_html += (
+            f'<div class="{cls}">'
+            f'<div class="activity-msg">{item["msg"]}</div>'
+            f'<div class="activity-time">{item["time"]}</div>'
+            f"</div>"
+        )
+
+    with activity_placeholder.container():
+        st.markdown(
+            f"""
+            <div class="mc-card">
+                <div class="mc-card-title">
+                    <span>⚡ Live Activity <span class="live-dot"></span></span>
+                </div>
+                {logs_html}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
+render_left_panel(st.session_state.active_brief)
+
+# ---------------- MISSION HISTORY PANEL ----------------
+with history_container:
+    st.markdown(
+        f"""
+        <div class="mc-card" style="padding-bottom:10px;">
+            <div class="mc-card-title">
+                <span>🕘 Mission History</span>
+                <span class="count-pill">{len(st.session_state.mission_history)}</span>
+            </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if not st.session_state.mission_history:
+        st.markdown(
+            "<div style='font-size:0.78rem; color:#64748b; padding-bottom:6px;'>No past missions yet. Run a topic above to save it here.</div>",
+            unsafe_allow_html=True,
+        )
     else:
-        for idx, item in enumerate(reversed(st.session_state.history)):
-            if st.button(f"📄 {item['topic']}", key=f"hist_{idx}", use_container_width=True):
-                st.session_state.active_brief = item["brief"]
-                st.session_state.active_mode = item.get("mode", "Quick Snapshot (Executive)")
-                st.session_state.animate_summary = False
-        if st.button("🗑️ Clear History", use_container_width=True):
-            st.session_state.history = []
-            st.session_state.active_brief = None
-            st.session_state.qa_history = {}
+        for idx, entry in enumerate(st.session_state.mission_history):
+            label = f"{entry['topic'][:28]}{'…' if len(entry['topic']) > 28 else ''}  ·  {entry['time']}"
+            is_active = st.session_state.mission_id == entry["id"]
+            if st.button(
+                f"{'▶ ' if is_active else ''}{label}",
+                key=f"hist_{entry['id']}_{idx}",
+                type="secondary",
+                use_container_width=True,
+            ):
+                st.session_state.mission_id = entry["id"]
+                st.session_state.active_brief = entry["brief"]
+                st.session_state.active_mode = entry["mode"]
+                st.session_state.phase = "Completed"
+                st.session_state.phase_msg = f"Loaded from history · {entry['mode']}"
+                st.session_state.progress = 100
+                add_log(f"Restored mission: {entry['topic']}")
+                st.rerun()
+
+        if st.button("Clear History", key="clear_hist_btn", use_container_width=True):
+            st.session_state.mission_history = []
             st.rerun()
 
-# ---------------- MAIN HEADER ----------------
-st.markdown('<div class="hero-title">⚡ TechBrief AI</div>', unsafe_allow_html=True)
-st.markdown(
-    '<div class="hero-subtitle">Generate structured, source-backed intelligence briefs from the live web — '
-    'engineered for <b>zero API cost</b> and <b>strict Pydantic schema validation</b>.</div>',
-    unsafe_allow_html=True,
-)
+    st.markdown("</div>", unsafe_allow_html=True)
 
-# Quick-try sample buttons
-st.markdown("**Quick Try:**")
-sample_cols = st.columns(3)
-samples = [
-    "OpenAI vs Groq inference speed",
-    "LangGraph vs CrewAI 2026",
-    "ChatGPT Astra 6.3 model",
-]
-selected_sample = None
-for col, sample in zip(sample_cols, samples):
-    if col.button(sample, use_container_width=True):
-        selected_sample = sample
-
-# Search input bar
-col_in, col_btn = st.columns([4, 1])
-with col_in:
-    topic = st.text_input(
-        "Research Topic",
-        value=selected_sample if selected_sample else st.session_state.topic_input,
-        placeholder="Enter a company, AI model, or technology...",
-        label_visibility="collapsed",
-    )
-with col_btn:
-    run_btn = st.button("Generate Brief", type="primary", use_container_width=True)
-
-# Trigger research with live status stepper
-if run_btn or selected_sample:
-    active_topic = (selected_sample or topic).strip()
-    st.session_state.topic_input = active_topic
-    if not active_topic:
-        st.warning("Please enter a topic first.")
+# ---------------- RUN MISSION ----------------
+if launch_btn:
+    clean_topic = topic_input.strip()
+    if not clean_topic:
+        st.warning("Please enter a research topic first.")
     else:
-        with st.status(f"Researching **{active_topic}** ({selected_mode})...", expanded=True) as status:
-            try:
-                st.write("🔎 Querying live web via multi-backend `ddgs` search...")
-                brief = run_research_agent(active_topic, mode=selected_mode)
-                st.write("🧠 Structuring & validating output with Pydantic `BaseModel`...")
-                time.sleep(0.3)
-                status.update(label="Research brief ready!", state="complete", expanded=False)
+        new_id = f"tb_{uuid.uuid4().hex[:8]}"
+        st.session_state.mission_id = new_id
+        st.session_state.active_mode = selected_mode
+        st.session_state.activity_log = []
 
-                st.session_state.active_brief = brief
-                st.session_state.active_mode = selected_mode
-                st.session_state.animate_summary = True
-                if not any(h["topic"].lower() == active_topic.lower() for h in st.session_state.history):
-                    st.session_state.history.append(
-                        {"topic": active_topic, "brief": brief, "mode": selected_mode}
-                    )
-                st.toast("Brief generated successfully!", icon="✅")
-                st.rerun()
-            except Exception as e:
-                status.update(label="Failed to generate brief", state="error", expanded=True)
-                st.error(f"Error generating brief: {e}")
+        def on_agent_event(phase: str, msg: str, pct: int):
+            st.session_state.phase = phase
+            st.session_state.phase_msg = msg
+            st.session_state.progress = pct
+            add_log(f"{phase}: {msg}")
+            render_left_panel(st.session_state.active_brief)
 
-# ---------------- RESULTS DASHBOARD ----------------
-brief = st.session_state.active_brief
-if brief:
-    st.divider()
-    st.subheader(f"📌 {brief.topic}")
-    st.caption(f"Mode: **{st.session_state.active_mode}**")
+        try:
+            brief = run_research_agent(clean_topic, mode=selected_mode, on_event=on_agent_event)
+            st.session_state.active_brief = brief
+            st.session_state.phase = "Completed"
+            st.session_state.phase_msg = f"Sentiment: {brief.overall_sentiment} · {selected_mode}"
+            st.session_state.progress = 100
 
-    sentiment_emoji = {
-        "Positive": "🟢 Positive",
-        "Neutral": "⚪ Neutral",
-        "Mixed": "🟡 Mixed",
-        "Negative": "🔴 Negative",
-    }.get(brief.overall_sentiment, brief.overall_sentiment)
-
-    # Top KPI Metric Strip
-    m1, m2, m3, m4 = st.columns([1.6, 1, 1, 1])
-    m1.metric("Sentiment", sentiment_emoji)
-    m2.metric("Key Highlights", len(brief.key_highlights))
-    m3.metric("Risks / Opps", len(brief.opportunities_or_risks))
-    m4.metric("Verified Sources", len(brief.sources))
-
-    # Tabbed Content Area
-    tab_overview, tab_qa, tab_sources, tab_json = st.tabs(
-        ["📋 Overview", "💬 Ask About This Brief", "🔗 Sources", "💻 Raw JSON & Export"]
-    )
-
-    with tab_overview:
-        with st.container(border=True):
-            st.markdown("#### 📝 Executive Summary")
-            if st.session_state.animate_summary:
-                st.write_stream(stream_text(brief.executive_summary))
-                st.session_state.animate_summary = False
-            else:
-                st.write(brief.executive_summary)
-
-        left, right = st.columns(2)
-        with left:
-            with st.container(border=True):
-                st.markdown("#### 🔑 Key Highlights")
-                for item in brief.key_highlights:
-                    st.markdown(f"- {item}")
-        with right:
-            with st.container(border=True):
-                st.markdown("#### ⚖️ Opportunities & Risks")
-                for item in brief.opportunities_or_risks:
-                    st.markdown(f"- {item}")
-
-    with tab_qa:
-        topic_key = brief.topic.strip().lower()
-        if topic_key not in st.session_state.qa_history:
-            st.session_state.qa_history[topic_key] = []
-
-        st.markdown("Ask a follow-up question answered strictly from this brief (no extra web search):")
-        with st.form(key=f"qa_form_{topic_key}", clear_on_submit=True):
-            user_q = st.text_input(
-                "Your question",
-                placeholder="e.g., What is the biggest risk mentioned here?",
-                label_visibility="collapsed",
+            # Save to Mission History (most recent first, max 12)
+            st.session_state.mission_history.insert(
+                0,
+                {
+                    "id": new_id,
+                    "topic": brief.topic,
+                    "mode": selected_mode,
+                    "time": datetime.now().strftime("%H:%M"),
+                    "brief": brief,
+                },
             )
-            ask_btn = st.form_submit_button("Ask", type="primary")
+            st.session_state.mission_history = st.session_state.mission_history[:12]
+            st.rerun()
+        except Exception as e:
+            st.session_state.phase = "Error"
+            st.session_state.phase_msg = str(e)[:100]
+            add_log(f"Error: {str(e)[:80]}")
+            render_left_panel(st.session_state.active_brief)
+            st.error(f"Mission failed: {e}")
 
-        if ask_btn and user_q.strip():
-            with st.spinner("Analyzing brief..."):
-                try:
-                    ans = answer_followup_question(brief, user_q.strip())
-                    st.session_state.qa_history[topic_key].append({"q": user_q.strip(), "a": ans})
-                except Exception as e:
-                    st.error(f"Could not answer question: {e}")
+# ---------------- RIGHT PANEL: FINDINGS + EXPORTS + Q&A ----------------
+with col_right:
+    brief = st.session_state.active_brief
+    if not brief:
+        st.markdown(
+            """
+            <div class="mc-card" style="text-align:center; padding:60px 24px;">
+                <div style="font-size:2rem; margin-bottom:10px;">🛰️</div>
+                <div style="font-size:1.1rem; font-weight:700; color:#f1f5f9;">Mission Control Ready</div>
+                <div style="font-size:0.86rem; color:#94a3b8; margin-top:6px;">
+                    Enter a topic above and click <b>Run Mission</b> to populate verified research findings, quality bars, and exports.
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        # Findings Table Card
+        rows_html = ""
+        for idx, item in enumerate(brief.findings, start=1):
+            is_partial = item.status == "Partial"
+            fill_cls = "q-fill partial" if is_partial else "q-fill"
+            badge_cls = "badge-partial" if is_partial else "badge-verified"
+            rows_html += (
+                f"<tr>"
+                f"<td style='color:#64748b;'>{idx}</td>"
+                f"<td class='f-name'>{item.name}</td>"
+                f"<td>{item.description}</td>"
+                f"<td><div class='q-wrap'><div class='q-track'><div class='{fill_cls}' style='width:{item.quality_score}%;'></div></div>"
+                f"<span style='font-size:0.75rem; color:#cbd5e1;'>{item.quality_score}%</span></div></td>"
+                f"<td><span class='{badge_cls}'>{item.status}</span></td>"
+                f"</tr>"
+            )
 
-        for pair in reversed(st.session_state.qa_history[topic_key]):
-            with st.container(border=True):
-                st.markdown(f"**Q:** {pair['q']}")
-                st.markdown(f"**A:** {pair['a']}")
+        st.markdown(
+            f"""
+            <div class="mc-card">
+                <div class="mc-card-title">
+                    <span>📋 Research Findings — {brief.topic}</span>
+                    <span class="count-pill">{len(brief.findings)}</span>
+                </div>
+                <div style="font-size:0.84rem; color:#cbd5e1; margin-bottom:14px; line-height:1.5;">
+                    {brief.executive_summary}
+                </div>
+                <table class="findings-table">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Name</th>
+                            <th>Description</th>
+                            <th>Quality</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows_html}
+                    </tbody>
+                </table>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-    with tab_sources:
-        with st.container(border=True):
-            if brief.sources:
-                for i, src in enumerate(brief.sources, start=1):
-                    st.markdown(f"**{i}.** {src}")
-            else:
-                st.caption("No sources returned for this brief.")
-
-    with tab_json:
-        json_str = brief.model_dump_json(indent=2)
-        md_str = brief_to_markdown(brief)
-        file_slug = brief.topic.strip().lower().replace(" ", "_")
-
-        dl1, dl2 = st.columns(2)
-        with dl1:
+        # Exports Card
+        slug = brief.topic.strip().lower().replace(" ", "_")
+        st.markdown(
+            '<div class="mc-card" style="padding-bottom:12px;"><div class="mc-card-title">📤 Exports</div>',
+            unsafe_allow_html=True,
+        )
+        e1, e2, e3 = st.columns(3)
+        with e1:
             st.download_button(
-                "📥 Download JSON",
-                data=json_str,
-                file_name=f"{file_slug}_brief.json",
+                "JSON",
+                data=brief.model_dump_json(indent=2),
+                file_name=f"{slug}_brief.json",
                 mime="application/json",
                 use_container_width=True,
             )
-        with dl2:
+        with e2:
             st.download_button(
-                "📝 Download Markdown (.md)",
-                data=md_str,
-                file_name=f"{file_slug}_brief.md",
+                "CSV",
+                data=brief_to_csv(brief),
+                file_name=f"{slug}_findings.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+        with e3:
+            st.download_button(
+                "Markdown",
+                data=brief_to_markdown(brief),
+                file_name=f"{slug}_brief.md",
                 mime="text/markdown",
                 use_container_width=True,
             )
+        st.markdown("</div>", unsafe_allow_html=True)
 
-        st.code(json_str, language="json")
+        # Follow-up Q&A Card
+        with st.expander("💬 Ask Follow-up Question About This Brief", expanded=False):
+            topic_key = brief.topic.strip().lower()
+            if topic_key not in st.session_state.qa_history:
+                st.session_state.qa_history[topic_key] = []
+
+            with st.form(key=f"qa_{topic_key}", clear_on_submit=True):
+                q_text = st.text_input(
+                    "Question",
+                    placeholder="e.g., Which finding has the highest impact?",
+                    label_visibility="collapsed",
+                )
+                ask_btn = st.form_submit_button("Ask", type="primary")
+
+            if ask_btn and q_text.strip():
+                with st.spinner("Checking brief context..."):
+                    ans = answer_followup_question(brief, q_text.strip())
+                    st.session_state.qa_history[topic_key].append({"q": q_text.strip(), "a": ans})
+
+            for pair in reversed(st.session_state.qa_history[topic_key]):
+                st.markdown(f"**Q:** {pair['q']}")
+                st.markdown(f"**A:** {pair['a']}")
+                st.divider()
