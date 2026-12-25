@@ -1,8 +1,11 @@
 import csv
+import html
 import io
 import uuid
 from datetime import datetime
 import streamlit as st
+from docx import Document
+from fpdf import FPDF
 from agent import answer_followup_question, run_research_agent
 
 st.set_page_config(
@@ -79,6 +82,8 @@ st.markdown(
         display: flex;
         align-items: center;
         justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
     }
     .count-pill {
         background: rgba(99, 102, 241, 0.22);
@@ -124,6 +129,16 @@ st.markdown(
         margin-top: 10px;
     }
 
+    /* Segregated History Group Header */
+    .history-group-label {
+        font-size: 0.68rem;
+        font-weight: 700;
+        color: #64748b;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        margin: 10px 0 6px 2px;
+    }
+
     /* Live Activity Feed */
     .activity-item {
         border-left: 2px solid #334155;
@@ -154,7 +169,12 @@ st.markdown(
         margin-left: 6px;
     }
 
-    /* Research Findings Table */
+    /* Research Findings Table (Desktop + Mobile Responsive) */
+    .table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
     .findings-table {
         width: 100%;
         border-collapse: collapse;
@@ -224,6 +244,39 @@ st.markdown(
         white-space: nowrap;
     }
 
+    /* Mobile Card Fallback for Findings Table */
+    @media (max-width: 768px) {
+        .findings-table thead {
+            display: none;
+        }
+        .findings-table, .findings-table tbody, .findings-table tr, .findings-table td {
+            display: block;
+            width: 100%;
+        }
+        .findings-table tr {
+            background: rgba(15, 23, 42, 0.65);
+            border: 1px solid rgba(148, 163, 184, 0.14);
+            border-radius: 12px;
+            padding: 12px 14px;
+            margin-bottom: 12px;
+        }
+        .findings-table td {
+            padding: 4px 0;
+            border: none;
+        }
+        .findings-table td.col-idx {
+            display: none;
+        }
+        .f-name {
+            white-space: normal;
+            font-size: 0.94rem;
+            margin-bottom: 4px;
+        }
+        .q-wrap {
+            margin-top: 6px;
+        }
+    }
+
     /* Buttons */
     div.stButton > button[kind="primary"] {
         background: linear-gradient(90deg, #6366f1, #4f46e5) !important;
@@ -283,6 +336,11 @@ if "mission_history" not in st.session_state:
     st.session_state.mission_history = []
 
 
+# ---------------- EXPORT HELPERS ----------------
+def _safe_latin1(text: str) -> str:
+    return text.encode("latin-1", "replace").decode("latin-1")
+
+
 def brief_to_markdown(brief) -> str:
     findings_md = "\n".join(
         [f"- **{f.name}** ({f.quality_score}% · {f.status}): {f.description}" for f in brief.findings]
@@ -304,6 +362,84 @@ def brief_to_csv(brief) -> str:
     for idx, f in enumerate(brief.findings, start=1):
         writer.writerow([idx, f.name, f.description, f"{f.quality_score}%", f.status])
     return output.getvalue()
+
+
+def brief_to_pdf(brief) -> bytes:
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    w = pdf.epw
+
+    pdf.set_x(pdf.l_margin)
+    pdf.set_font("Helvetica", "B", 16)
+    pdf.multi_cell(w, 9, _safe_latin1(brief.topic), new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_x(pdf.l_margin)
+    pdf.set_font("Helvetica", "", 10)
+    pdf.multi_cell(
+        w, 7, _safe_latin1(f"Overall Sentiment: {brief.overall_sentiment}"), new_x="LMARGIN", new_y="NEXT"
+    )
+    pdf.ln(3)
+
+    pdf.set_x(pdf.l_margin)
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.multi_cell(w, 8, "Executive Summary", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_x(pdf.l_margin)
+    pdf.set_font("Helvetica", "", 10)
+    pdf.multi_cell(w, 6, _safe_latin1(brief.executive_summary), new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(3)
+
+    pdf.set_x(pdf.l_margin)
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.multi_cell(w, 8, "Structured Findings", new_x="LMARGIN", new_y="NEXT")
+
+    for idx, f in enumerate(brief.findings, start=1):
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "B", 10)
+        pdf.multi_cell(
+            w, 6, _safe_latin1(f"{idx}. {f.name} [{f.status} | {f.quality_score}%]"), new_x="LMARGIN", new_y="NEXT"
+        )
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "", 10)
+        pdf.multi_cell(w, 5.5, _safe_latin1(f.description), new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(1.5)
+
+    if brief.sources:
+        pdf.ln(2)
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "B", 12)
+        pdf.multi_cell(w, 8, "Sources", new_x="LMARGIN", new_y="NEXT")
+
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font("Helvetica", "", 10)
+        pdf.multi_cell(w, 6, _safe_latin1(", ".join(brief.sources)), new_x="LMARGIN", new_y="NEXT")
+
+    return bytes(pdf.output())
+
+
+def brief_to_docx(brief) -> bytes:
+    doc = Document()
+    doc.add_heading(brief.topic, level=1)
+    doc.add_paragraph(f"Overall Sentiment: {brief.overall_sentiment}")
+
+    doc.add_heading("Executive Summary", level=2)
+    doc.add_paragraph(brief.executive_summary)
+
+    doc.add_heading("Structured Findings", level=2)
+    for f in brief.findings:
+        p = doc.add_paragraph(style="List Bullet")
+        run = p.add_run(f"{f.name} ({f.status} — {f.quality_score}%): ")
+        run.bold = True
+        p.add_run(f.description)
+
+    if brief.sources:
+        doc.add_heading("Sources", level=2)
+        doc.add_paragraph(", ".join(brief.sources))
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
 
 
 def add_log(msg: str):
@@ -384,8 +520,8 @@ def render_left_panel(brief_obj=None):
             f"""
             <div class="mc-card">
                 <div class="mc-card-title">📊 Mission Progress</div>
-                <div style="font-weight:700; color:#60a5fa; font-size:0.95rem;">{st.session_state.phase}</div>
-                <div style="font-size:0.78rem; color:#94a3b8; margin: 2px 0 12px 0;">{st.session_state.phase_msg}</div>
+                <div style="font-weight:700; color:#60a5fa; font-size:0.95rem;">{html.escape(st.session_state.phase)}</div>
+                <div style="font-size:0.78rem; color:#94a3b8; margin: 2px 0 12px 0;">{html.escape(st.session_state.phase_msg)}</div>
                 <div style="display:flex; justify-content:space-between; font-size:0.74rem; color:#94a3b8; margin-bottom:5px;">
                     <span>Findings</span><span>{total_findings} verified</span>
                 </div>
@@ -413,7 +549,7 @@ def render_left_panel(brief_obj=None):
         cls = "activity-item latest" if i == 0 else "activity-item"
         logs_html += (
             f'<div class="{cls}">'
-            f'<div class="activity-msg">{item["msg"]}</div>'
+            f'<div class="activity-msg">{html.escape(item["msg"])}</div>'
             f'<div class="activity-time">{item["time"]}</div>'
             f"</div>"
         )
@@ -434,7 +570,7 @@ def render_left_panel(brief_obj=None):
 
 render_left_panel(st.session_state.active_brief)
 
-# ---------------- MISSION HISTORY PANEL ----------------
+# ---------------- SEGREGATED MISSION HISTORY PANEL ----------------
 with history_container:
     st.markdown(
         f"""
@@ -452,23 +588,36 @@ with history_container:
             unsafe_allow_html=True,
         )
     else:
-        for idx, entry in enumerate(st.session_state.mission_history):
-            label = f"{entry['topic'][:28]}{'…' if len(entry['topic']) > 28 else ''}  ·  {entry['time']}"
-            is_active = st.session_state.mission_id == entry["id"]
-            if st.button(
-                f"{'▶ ' if is_active else ''}{label}",
-                key=f"hist_{entry['id']}_{idx}",
-                type="secondary",
-                use_container_width=True,
-            ):
-                st.session_state.mission_id = entry["id"]
-                st.session_state.active_brief = entry["brief"]
-                st.session_state.active_mode = entry["mode"]
-                st.session_state.phase = "Completed"
-                st.session_state.phase_msg = f"Loaded from history · {entry['mode']}"
-                st.session_state.progress = 100
-                add_log(f"Restored mission: {entry['topic']}")
-                st.rerun()
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        today_entries = [e for e in st.session_state.mission_history if e.get("date", today_str) == today_str]
+        earlier_entries = [e for e in st.session_state.mission_history if e.get("date", today_str) != today_str]
+
+        for group_name, entries in [("Today", today_entries), ("Earlier", earlier_entries)]:
+            if entries:
+                st.markdown(
+                    f'<div class="history-group-label">{group_name}</div>',
+                    unsafe_allow_html=True,
+                )
+                for idx, entry in enumerate(entries):
+                    short_mode = entry["mode"].split()[0]
+                    label = f"{entry['topic'][:24]}{'…' if len(entry['topic']) > 24 else ''} · {short_mode} · {entry['time']}"
+                    is_active = st.session_state.mission_id == entry["id"]
+                    if st.button(
+                        f"{'▶ ' if is_active else ''}{label}",
+                        key=f"hist_{group_name}_{entry['id']}_{idx}",
+                        type="secondary",
+                        use_container_width=True,
+                    ):
+                        st.session_state.mission_id = entry["id"]
+                        st.session_state.active_brief = entry["brief"]
+                        st.session_state.active_mode = entry["mode"]
+                        st.session_state.phase = "Completed"
+                        st.session_state.phase_msg = f"Loaded from history · {entry['mode']}"
+                        st.session_state.progress = 100
+                        st.session_state.activity_log = list(
+                            entry.get("logs", [{"time": entry["time"], "msg": f"Loaded mission: {entry['topic']}"}])
+                        )
+                        st.rerun()
 
         if st.button("Clear History", key="clear_hist_btn", use_container_width=True):
             st.session_state.mission_history = []
@@ -501,15 +650,17 @@ if launch_btn:
             st.session_state.phase_msg = f"Sentiment: {brief.overall_sentiment} · {selected_mode}"
             st.session_state.progress = 100
 
-            # Save to Mission History (most recent first, max 12)
+            # Save to Mission History (with date + isolated activity logs, max 12)
             st.session_state.mission_history.insert(
                 0,
                 {
                     "id": new_id,
                     "topic": brief.topic,
                     "mode": selected_mode,
+                    "date": datetime.now().strftime("%Y-%m-%d"),
                     "time": datetime.now().strftime("%H:%M"),
                     "brief": brief,
+                    "logs": list(st.session_state.activity_log),
                 },
             )
             st.session_state.mission_history = st.session_state.mission_history[:12]
@@ -546,12 +697,12 @@ with col_right:
             badge_cls = "badge-partial" if is_partial else "badge-verified"
             rows_html += (
                 f"<tr>"
-                f"<td style='color:#64748b;'>{idx}</td>"
-                f"<td class='f-name'>{item.name}</td>"
-                f"<td>{item.description}</td>"
+                f"<td class='col-idx' style='color:#64748b;'>{idx}</td>"
+                f"<td class='f-name'>{html.escape(item.name)}</td>"
+                f"<td>{html.escape(item.description)}</td>"
                 f"<td><div class='q-wrap'><div class='q-track'><div class='{fill_cls}' style='width:{item.quality_score}%;'></div></div>"
                 f"<span style='font-size:0.75rem; color:#cbd5e1;'>{item.quality_score}%</span></div></td>"
-                f"<td><span class='{badge_cls}'>{item.status}</span></td>"
+                f"<td><span class='{badge_cls}'>{html.escape(item.status)}</span></td>"
                 f"</tr>"
             )
 
@@ -559,26 +710,28 @@ with col_right:
             f"""
             <div class="mc-card">
                 <div class="mc-card-title">
-                    <span>📋 Research Findings — {brief.topic}</span>
+                    <span>📋 Research Findings — {html.escape(brief.topic)}</span>
                     <span class="count-pill">{len(brief.findings)}</span>
                 </div>
                 <div style="font-size:0.84rem; color:#cbd5e1; margin-bottom:14px; line-height:1.5;">
-                    {brief.executive_summary}
+                    {html.escape(brief.executive_summary)}
                 </div>
-                <table class="findings-table">
-                    <thead>
-                        <tr>
-                            <th>#</th>
-                            <th>Name</th>
-                            <th>Description</th>
-                            <th>Quality</th>
-                            <th>Status</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {rows_html}
-                    </tbody>
-                </table>
+                <div class="table-wrap">
+                    <table class="findings-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Name</th>
+                                <th>Description</th>
+                                <th>Quality</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rows_html}
+                        </tbody>
+                    </table>
+                </div>
             </div>
             """,
             unsafe_allow_html=True,
@@ -590,8 +743,24 @@ with col_right:
             '<div class="mc-card" style="padding-bottom:12px;"><div class="mc-card-title">📤 Exports</div>',
             unsafe_allow_html=True,
         )
-        e1, e2, e3 = st.columns(3)
+        e1, e2, e3, e4, e5 = st.columns(5)
         with e1:
+            st.download_button(
+                "PDF",
+                data=brief_to_pdf(brief),
+                file_name=f"{slug}_brief.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+        with e2:
+            st.download_button(
+                "DOCX",
+                data=brief_to_docx(brief),
+                file_name=f"{slug}_brief.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                use_container_width=True,
+            )
+        with e3:
             st.download_button(
                 "JSON",
                 data=brief.model_dump_json(indent=2),
@@ -599,7 +768,7 @@ with col_right:
                 mime="application/json",
                 use_container_width=True,
             )
-        with e2:
+        with e4:
             st.download_button(
                 "CSV",
                 data=brief_to_csv(brief),
@@ -607,7 +776,7 @@ with col_right:
                 mime="text/csv",
                 use_container_width=True,
             )
-        with e3:
+        with e5:
             st.download_button(
                 "Markdown",
                 data=brief_to_markdown(brief),

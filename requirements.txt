@@ -5,3 +5,5 @@ ddgs
 pydantic
 python-dotenv
 streamlit
+fpdf2
+python-docx
