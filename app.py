@@ -7,6 +7,7 @@ import streamlit as st
 from docx import Document
 from fpdf import FPDF
 from agent import answer_followup_question, run_research_agent
+from mission_history import clear_mission_history, save_mission, sync_mission_history
 
 st.set_page_config(
     page_title="TechBrief AI | Mission Control",
@@ -125,7 +126,7 @@ st.markdown(
     .mission-id {
         font-family: monospace;
         font-size: 0.72rem;
-        color: #64748b;
+        color: #94a3b8;
         margin-top: 10px;
     }
 
@@ -133,7 +134,7 @@ st.markdown(
     .history-group-label {
         font-size: 0.68rem;
         font-weight: 700;
-        color: #64748b;
+        color: #94a3b8;
         text-transform: uppercase;
         letter-spacing: 0.08em;
         margin: 10px 0 6px 2px;
@@ -155,7 +156,7 @@ st.markdown(
     }
     .activity-time {
         font-size: 0.68rem;
-        color: #64748b;
+        color: #94a3b8;
         font-family: monospace;
         margin-top: 2px;
     }
@@ -308,6 +309,37 @@ st.markdown(
         border-color: #6366f1 !important;
         color: #ffffff !important;
     }
+    .brief-topic { font-size: clamp(1.5rem, 3vw, 2.4rem); line-height: 1.15; overflow-wrap: anywhere; padding: 0; color: #f8fafc; }
+    .brief-meta { margin: .6rem 0 1rem; color: #a5b4fc; font-size: .85rem; }
+    .brief-summary { max-width: 75ch; font-size: 1rem; line-height: 1.65; color: #e2e8f0; }
+    .findings-heading { font-size: 1.1rem; padding: 1rem 0 .5rem; }
+    .mobile-quality { display: none; }
+    .st-key-launch_topic [data-testid="stTextInputRootElement"]:focus-within,
+    .st-key-launch_mode div:has(> input[role="combobox"]):is(:focus-within, [data-focus-within]) {
+        border-color: #a5b4fc;
+        box-shadow: 0 0 0 1px #a5b4fc;
+    }
+    :is(.st-key-new_mission, .st-key-run_mission) button:enabled:is(:hover, :focus-visible) {
+        box-shadow: 0 0 0 1px #a5b4fc, 0 0 18px rgba(99, 102, 241, 0.65);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+        :is(.st-key-new_mission, .st-key-run_mission) button {
+            transition: box-shadow 180ms ease-out;
+        }
+        .q-fill { transition: width 180ms ease-out; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .live-dot, .q-fill { animation: none; transition: none; }
+    }
+    @media (max-width: 768px) {
+        .mobile-quality { display: block; font-size: .78rem; color: #94a3b8; }
+        [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .brief-topic) {
+            flex-direction: column-reverse;
+        }
+        [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .brief-topic) > [data-testid="stColumn"] {
+            width: 100%; flex: auto;
+        }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -334,6 +366,8 @@ if "qa_history" not in st.session_state:
     st.session_state.qa_history = {}
 if "mission_history" not in st.session_state:
     st.session_state.mission_history = []
+sync_mission_history()
+history_syncing = st.session_state.get("history_ack") != st.session_state.history_command["id"]
 
 
 # ---------------- EXPORT HELPERS ----------------
@@ -465,10 +499,11 @@ with h_left:
         unsafe_allow_html=True,
     )
 with h_right:
-    if st.button("New Mission", type="primary", use_container_width=True):
+    if st.button("New Mission", key="new_mission", type="secondary", use_container_width=True):
         st.session_state.mission_id = f"tb_{uuid.uuid4().hex[:8]}"
         st.session_state.active_brief = None
         st.session_state.phase = "Ready"
+        st.session_state.launch_topic = ""
         st.session_state.phase_msg = "Awaiting new research topic."
         st.session_state.progress = 0
         st.session_state.activity_log = [
@@ -478,12 +513,12 @@ with h_right:
 
 # ---------------- MISSION LAUNCH BAR ----------------
 with st.container():
-    c_topic, c_mode, c_go = st.columns([3.4, 1.8, 1])
+    c_topic, c_mode, c_go = st.columns([3.4, 1.8, 1], vertical_alignment="bottom")
     with c_topic:
         topic_input = st.text_input(
-            "Topic",
+            "Research topic",
+            key="launch_topic",
             placeholder="Launch research mission (e.g., OpenAI vs Groq inference speed)...",
-            label_visibility="collapsed",
         )
     with c_mode:
         selected_mode = st.selectbox(
@@ -493,10 +528,13 @@ with st.container():
                 "Deep Technical Dive",
                 "Investor / Business Angle",
             ],
-            label_visibility="collapsed",
+            key="launch_mode",
         )
     with c_go:
-        launch_btn = st.button("Run Mission", type="primary", use_container_width=True)
+        launch_btn = st.button(
+            "Run Mission", key="run_mission", type="primary", use_container_width=True,
+            disabled=history_syncing,
+        )
 
 # ---------------- 2-COLUMN COMMAND CENTER ----------------
 col_left, col_right = st.columns([1.15, 2.35], gap="medium")
@@ -523,7 +561,7 @@ def render_left_panel(brief_obj=None):
                 <div style="font-weight:700; color:#60a5fa; font-size:0.95rem;">{html.escape(st.session_state.phase)}</div>
                 <div style="font-size:0.78rem; color:#94a3b8; margin: 2px 0 12px 0;">{html.escape(st.session_state.phase_msg)}</div>
                 <div style="display:flex; justify-content:space-between; font-size:0.74rem; color:#94a3b8; margin-bottom:5px;">
-                    <span>Findings</span><span>{total_findings} verified</span>
+                    <span>Progress</span><span>{pct}%</span>
                 </div>
                 <div class="q-track" style="height:7px;">
                     <div class="q-fill" style="width:{pct}%; background: linear-gradient(90deg, #6366f1, #38bdf8);"></div>
@@ -582,9 +620,13 @@ with history_container:
         """,
         unsafe_allow_html=True,
     )
-    if not st.session_state.mission_history:
+    if st.session_state.get("history_storage_failed"):
+        st.caption("Browser history storage is unavailable. Changes may not persist.")
+    if history_syncing and not st.session_state.mission_history:
+        st.caption("Syncing mission history…")
+    elif not st.session_state.mission_history:
         st.markdown(
-            "<div style='font-size:0.78rem; color:#64748b; padding-bottom:6px;'>No past missions yet. Run a topic above to save it here.</div>",
+            "<div style='font-size:0.78rem; color:#94a3b8; padding-bottom:6px;'>No past missions yet. Run a topic above to save it here.</div>",
             unsafe_allow_html=True,
         )
     else:
@@ -619,8 +661,8 @@ with history_container:
                         )
                         st.rerun()
 
-        if st.button("Clear History", key="clear_hist_btn", use_container_width=True):
-            st.session_state.mission_history = []
+        if st.button("Clear History", key="clear_hist_btn", use_container_width=True, disabled=history_syncing):
+            clear_mission_history()
             st.rerun()
 
     st.markdown("</div>", unsafe_allow_html=True)
@@ -632,6 +674,8 @@ if launch_btn:
         st.warning("Please enter a research topic first.")
     else:
         new_id = f"tb_{uuid.uuid4().hex[:8]}"
+        st.session_state.active_brief = None
+        st.session_state.progress = 0
         st.session_state.mission_id = new_id
         st.session_state.active_mode = selected_mode
         st.session_state.activity_log = []
@@ -651,8 +695,7 @@ if launch_btn:
             st.session_state.progress = 100
 
             # Save to Mission History (with date + isolated activity logs, max 12)
-            st.session_state.mission_history.insert(
-                0,
+            save_mission(
                 {
                     "id": new_id,
                     "topic": brief.topic,
@@ -663,19 +706,20 @@ if launch_btn:
                     "logs": list(st.session_state.activity_log),
                 },
             )
-            st.session_state.mission_history = st.session_state.mission_history[:12]
             st.rerun()
         except Exception as e:
             st.session_state.phase = "Error"
             st.session_state.phase_msg = str(e)[:100]
             add_log(f"Error: {str(e)[:80]}")
             render_left_panel(st.session_state.active_brief)
-            st.error(f"Mission failed: {e}")
+            st.error(f"Research failed for {clean_topic}. {e}")
 
 # ---------------- RIGHT PANEL: FINDINGS + EXPORTS + Q&A ----------------
 with col_right:
     brief = st.session_state.active_brief
-    if not brief:
+    if not brief and st.session_state.phase == "Error":
+        st.info("Retry the topic above or select a previous brief from Mission History.")
+    elif not brief:
         st.markdown(
             """
             <div class="mc-card" style="text-align:center; padding:60px 24px;">
@@ -697,10 +741,10 @@ with col_right:
             badge_cls = "badge-partial" if is_partial else "badge-verified"
             rows_html += (
                 f"<tr>"
-                f"<td class='col-idx' style='color:#64748b;'>{idx}</td>"
+                f"<td class='col-idx' style='color:#94a3b8;'>{idx}</td>"
                 f"<td class='f-name'>{html.escape(item.name)}</td>"
                 f"<td>{html.escape(item.description)}</td>"
-                f"<td><div class='q-wrap'><div class='q-track'><div class='{fill_cls}' style='width:{item.quality_score}%;'></div></div>"
+                f"<td><span class='mobile-quality'>Quality</span><div class='q-wrap'><div class='q-track'><div class='{fill_cls}' style='width:{item.quality_score}%;'></div></div>"
                 f"<span style='font-size:0.75rem; color:#cbd5e1;'>{item.quality_score}%</span></div></td>"
                 f"<td><span class='{badge_cls}'>{html.escape(item.status)}</span></td>"
                 f"</tr>"
@@ -709,13 +753,10 @@ with col_right:
         st.markdown(
             f"""
             <div class="mc-card">
-                <div class="mc-card-title">
-                    <span>📋 Research Findings — {html.escape(brief.topic)}</span>
-                    <span class="count-pill">{len(brief.findings)}</span>
-                </div>
-                <div style="font-size:0.84rem; color:#cbd5e1; margin-bottom:14px; line-height:1.5;">
-                    {html.escape(brief.executive_summary)}
-                </div>
+                <h1 class="brief-topic">{html.escape(brief.topic)}</h1>
+                <div class="brief-meta">{html.escape(st.session_state.active_mode)} ? {len(brief.findings)} findings</div>
+                <p class="brief-summary">{html.escape(brief.executive_summary)}</p>
+                <h2 class="findings-heading">Findings</h2>
                 <div class="table-wrap">
                     <table class="findings-table">
                         <thead>
@@ -739,12 +780,7 @@ with col_right:
 
         # Exports Card
         slug = brief.topic.strip().lower().replace(" ", "_")
-        st.markdown(
-            '<div class="mc-card" style="padding-bottom:12px;"><div class="mc-card-title">📤 Exports</div>',
-            unsafe_allow_html=True,
-        )
-        e1, e2, e3, e4, e5 = st.columns(5)
-        with e1:
+        with st.popover("Download brief"):
             st.download_button(
                 "PDF",
                 data=brief_to_pdf(brief),
@@ -752,7 +788,6 @@ with col_right:
                 mime="application/pdf",
                 use_container_width=True,
             )
-        with e2:
             st.download_button(
                 "DOCX",
                 data=brief_to_docx(brief),
@@ -760,7 +795,6 @@ with col_right:
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 use_container_width=True,
             )
-        with e3:
             st.download_button(
                 "JSON",
                 data=brief.model_dump_json(indent=2),
@@ -768,7 +802,6 @@ with col_right:
                 mime="application/json",
                 use_container_width=True,
             )
-        with e4:
             st.download_button(
                 "CSV",
                 data=brief_to_csv(brief),
@@ -776,7 +809,6 @@ with col_right:
                 mime="text/csv",
                 use_container_width=True,
             )
-        with e5:
             st.download_button(
                 "Markdown",
                 data=brief_to_markdown(brief),
@@ -784,15 +816,14 @@ with col_right:
                 mime="text/markdown",
                 use_container_width=True,
             )
-        st.markdown("</div>", unsafe_allow_html=True)
 
         # Follow-up Q&A Card
         with st.expander("💬 Ask Follow-up Question About This Brief", expanded=False):
-            topic_key = brief.topic.strip().lower()
-            if topic_key not in st.session_state.qa_history:
-                st.session_state.qa_history[topic_key] = []
+            mission_key = st.session_state.mission_id
+            if mission_key not in st.session_state.qa_history:
+                st.session_state.qa_history[mission_key] = []
 
-            with st.form(key=f"qa_{topic_key}", clear_on_submit=True):
+            with st.form(key=f"qa_{mission_key}", clear_on_submit=True):
                 q_text = st.text_input(
                     "Question",
                     placeholder="e.g., Which finding has the highest impact?",
@@ -803,9 +834,9 @@ with col_right:
             if ask_btn and q_text.strip():
                 with st.spinner("Checking brief context..."):
                     ans = answer_followup_question(brief, q_text.strip())
-                    st.session_state.qa_history[topic_key].append({"q": q_text.strip(), "a": ans})
+                    st.session_state.qa_history[mission_key].append({"q": q_text.strip(), "a": ans})
 
-            for pair in reversed(st.session_state.qa_history[topic_key]):
+            for pair in reversed(st.session_state.qa_history[mission_key]):
                 st.markdown(f"**Q:** {pair['q']}")
                 st.markdown(f"**A:** {pair['a']}")
                 st.divider()

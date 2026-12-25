@@ -4,6 +4,6 @@ langchain-community
 ddgs
 pydantic
 python-dotenv
-streamlit
+streamlit>=1.69
 fpdf2
 python-docx
